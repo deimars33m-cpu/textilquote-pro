@@ -158,14 +158,98 @@ export default function QuoteDetailPage() {
   }
   const cleanNotes = getCleanNotes(quote.notes)
 
+  // Variables y cálculos detallados para análisis financiero y toma de decisiones
+  const qty = Math.max(1, parseFloat(item.quantity) || 1)
+  const totalPrice = parseFloat(quote.total_price) || 0
+  const unitPrice = totalPrice / qty
+
+  // Sumatorias parciales de materiales
+  const totalMaterialsCost = materials.reduce((sum, m) => sum + (parseFloat(m.total_cost) || 0), 0)
+  const unitMaterialsCost = totalMaterialsCost / qty
+
+  // Sumatorias parciales de procesos productivos y mano de obra
+  const totalProcessesCost = processes.reduce((sum, p) => sum + (parseFloat(p.total_cost) || 0), 0)
+  const unitProcessesCost = totalProcessesCost / qty
+  const totalLaborMinutes = processes.reduce((sum, p) => p.cost_type === 'por_hora' ? sum + ((parseFloat(p.time_minutes) || 0) * qty) : sum, 0)
+
+  // Sumatorias parciales de personalización
+  const totalEmbellishmentsCost = embellishments.reduce((sum, e) => sum + (parseFloat(e.total_cost) || 0), 0)
+  const unitEmbellishmentsCost = totalEmbellishmentsCost / qty
+
+  // Costo directo acumulado
+  const totalDirectCost = totalMaterialsCost + totalProcessesCost + totalEmbellishmentsCost
+  const unitDirectCost = totalDirectCost / qty
+
+  // Distribución porcentual de costos directos
+  const pctMaterials = totalDirectCost > 0 ? (totalMaterialsCost / totalDirectCost) * 100 : 0
+  const pctProcesses = totalDirectCost > 0 ? (totalProcessesCost / totalDirectCost) * 100 : 0
+  const pctEmbellishments = totalDirectCost > 0 ? (totalEmbellishmentsCost / totalDirectCost) * 100 : 0
+
+  // Prorrateo de gastos fijos según duración del contrato
   const contractMonths = parseContractDurationToMonths(contractDuration)
   const proratedFixedExpenses = totalMonthlyExpenses * contractMonths
+  const unitFixedExpense = proratedFixedExpenses / qty
+
+  // Costo Integral (Directos + Fijos)
+  const totalIntegralCost = totalDirectCost + proratedFixedExpenses
+  const unitIntegralCost = totalIntegralCost / qty
+
+  // Resultados y utilidades reales
+  const grossProfit = totalPrice - totalDirectCost
+  const grossMargin = totalPrice > 0 ? (grossProfit / totalPrice) * 100 : 0
 
   const netProfit = (quote.total_price - quote.total_cost) - proratedFixedExpenses
   const netMargin = quote.total_price > 0 ? (netProfit / quote.total_price) * 100 : 0
 
-  // Check margins for warnings
-  const isMarginWarning = quote.real_margin < (settings.min_margin || 15)
+  const realNetProfit = totalPrice - totalIntegralCost
+  const realNetMargin = totalPrice > 0 ? (realNetProfit / totalPrice) * 100 : 0
+  const unitNetProfit = realNetProfit / qty
+  const contractRoi = totalIntegralCost > 0 ? (realNetProfit / totalIntegralCost) * 100 : 0
+
+  // Decisiones de contrato: Rentabilidad y umbrales mínimos
+  const minRequiredMargin = parseFloat(settings.min_margin) || 15
+  const isMarginWarning = realNetMargin < minRequiredMargin
+
+  // Punto de equilibrio
+  const breakEvenUnitPrice = unitIntegralCost
+  const breakEvenTotal = totalIntegralCost
+
+  // Descuento máximo permitido sin perforar el margen mínimo
+  const minSafePrice = minRequiredMargin < 100 ? totalIntegralCost / (1 - (minRequiredMargin / 100)) : totalIntegralCost
+  const minSafeUnitPrice = minSafePrice / qty
+  const maxDiscountAllowed = Math.max(0, totalPrice - minSafePrice)
+  const maxDiscountPct = totalPrice > 0 ? (maxDiscountAllowed / totalPrice) * 100 : 0
+
+  // Cobertura de compra de insumos mediante anticipo
+  const standardAdvance = totalPrice * 0.50
+  const advanceCoversMaterials = standardAdvance >= totalMaterialsCost
+  const suggestedAdvancePct = totalPrice > 0 ? Math.min(100, Math.ceil((totalMaterialsCost / totalPrice) * 100)) : 50
+
+  // Diagnóstico ejecutivo / Semáforo de Viabilidad
+  let contractViability = {
+    status: 'profitable',
+    label: 'Contrato Rentable',
+    badgeClass: 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30',
+    icon: 'check_circle',
+    desc: 'El contrato cubre la totalidad de costos de producción y absorbe los gastos fijos del periodo, cumpliendo la meta de rentabilidad.'
+  }
+  if (realNetProfit <= 0) {
+    contractViability = {
+      status: 'loss',
+      label: 'Contrato en Riesgo / Déficit',
+      badgeClass: 'bg-rose-500/15 text-rose-500 border border-rose-500/30',
+      icon: 'error',
+      desc: 'El precio pactado no cubre los costos integrales del contrato. Se recomienda elevar el precio o reducir costos.'
+    }
+  } else if (realNetMargin < minRequiredMargin) {
+    contractViability = {
+      status: 'tight',
+      label: 'Margen Ajustado',
+      badgeClass: 'bg-amber-500/15 text-amber-500 border border-amber-500/30',
+      icon: 'warning',
+      desc: `La utilidad neta (${realNetMargin.toFixed(1)}%) es inferior al margen mínimo requerido (${minRequiredMargin}%). Margen de maniobra limitado.`
+    }
+  }
 
   if (viewMode === 'client') {
     return (
@@ -519,6 +603,12 @@ export default function QuoteDetailPage() {
                     </tr>
                   )}
                 </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-outline-variant font-mono font-bold text-xs bg-surface-container-high/40">
+                    <td colSpan="4" className="py-2.5 px-2 text-right uppercase">Total Materiales ({qty} u):</td>
+                    <td className="py-2.5 px-2 text-right text-primary">{formatCurrency(totalMaterialsCost)}</td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
           </div>
@@ -570,6 +660,25 @@ export default function QuoteDetailPage() {
                     </tr>
                   )}
                 </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-outline-variant font-mono font-bold text-xs bg-surface-container-high/40">
+                    <td colSpan="4" className="py-2.5 px-2 text-right uppercase">Costo Estimado de Compra al Por Mayor:</td>
+                    <td className="py-2.5 px-2 text-right font-bold text-primary">
+                      {formatCurrency(
+                        materials.reduce((sum, m) => {
+                          const qtyReq = parseFloat(m.quantity_per_unit) || 0
+                          const price = parseFloat(m.unit_price) || 0
+                          const waste = parseFloat(m.waste_pct) || 0
+                          const baseTotal = qtyReq * item.quantity
+                          const totalRequired = baseTotal + (baseTotal * waste / 100)
+                          const packQty = parseFloat(m.materials?.purchase_quantity) || 1
+                          const toBuy = Math.ceil(totalRequired / packQty)
+                          return sum + (toBuy * packQty * price)
+                        }, 0)
+                      )}
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
           </div>
@@ -605,6 +714,12 @@ export default function QuoteDetailPage() {
                       </tr>
                     )}
                   </tbody>
+                  <tfoot>
+                    <tr className="border-t-2 border-outline-variant font-mono font-bold text-xs bg-surface-container-high/40">
+                      <td colSpan="2" className="py-2 px-2 text-right uppercase">Subtotal Procesos:</td>
+                      <td className="py-2 px-2 text-right font-bold text-primary">{formatCurrency(totalProcessesCost)}</td>
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             </div>
@@ -638,6 +753,12 @@ export default function QuoteDetailPage() {
                       </tr>
                     )}
                   </tbody>
+                  <tfoot>
+                    <tr className="border-t-2 border-outline-variant font-mono font-bold text-xs bg-surface-container-high/40">
+                      <td colSpan="2" className="py-2 px-2 text-right uppercase">Subtotal Personalización:</td>
+                      <td className="py-2 px-2 text-right font-bold text-tertiary">{formatCurrency(totalEmbellishmentsCost)}</td>
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             </div>
@@ -698,8 +819,219 @@ export default function QuoteDetailPage() {
 
       {/* Main Details and Sidebars */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        {/* Left 2 Columns: Details */}
+
+        {/* Left Column (1 col): Resumen de Costos y Utilidad para Decisiones del Contrato */}
+        <div className="lg:col-span-1 space-y-5">
+          <Card className="p-0 sticky top-20 border-primary/20 shadow-sm">
+            <div className="px-5 py-4 border-b border-outline-variant bg-surface-container-low rounded-t-xl">
+              <h3 className="text-body-lg font-bold text-on-surface flex items-center gap-2">
+                <span className="material-symbols-outlined text-primary text-[22px]">request_quote</span>
+                Resumen de Costos y Utilidad
+              </h3>
+              <p className="text-xs text-on-surface-variant mt-0.5">
+                Evaluación financiera para decisiones del contrato
+              </p>
+            </div>
+            
+            <div className="p-5 space-y-5 text-sm">
+              {/* 1. Diagnóstico / Semáforo de Viabilidad del Contrato */}
+              <div className={`p-3.5 rounded-xl border ${contractViability.badgeClass} flex items-start gap-2.5`}>
+                <span className="material-symbols-outlined text-[20px] shrink-0 mt-0.5">
+                  {contractViability.icon}
+                </span>
+                <div>
+                  <p className="text-xs font-bold font-mono uppercase tracking-wider">
+                    {contractViability.label}
+                  </p>
+                  <p className="text-xs opacity-90 mt-0.5 leading-relaxed">
+                    {contractViability.desc}
+                  </p>
+                </div>
+              </div>
+
+              {/* 2. Cifras Globales del Contrato (Venta, Utilidad Neta Real, Margen) */}
+              <div className="bg-surface-container-high/60 p-4 rounded-xl border border-outline-variant/40 space-y-2.5">
+                <div className="flex justify-between items-baseline">
+                  <span className="text-xs text-on-surface-variant font-mono uppercase">Venta Total Negociada</span>
+                  <span className="text-xl font-bold font-mono text-on-surface">
+                    {formatCurrency(totalPrice)}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center text-xs text-on-surface-variant font-mono">
+                  <span>Precio Unitario Promedio:</span>
+                  <span className="text-on-surface font-semibold">{formatCurrency(unitPrice)} /u</span>
+                </div>
+                
+                <div className="border-t border-outline-variant/30 pt-2.5 space-y-1.5">
+                  <div className="flex justify-between items-center">
+                    <span className="text-xs text-on-surface font-medium">Utilidad Neta Real:</span>
+                    <span className={`font-mono font-bold text-base ${realNetProfit >= 0 ? 'text-tertiary' : 'text-error'}`}>
+                      {formatCurrency(realNetProfit)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center text-xs">
+                    <span className="text-on-surface-variant">Margen Neto Real:</span>
+                    <span className={`font-mono font-bold ${realNetMargin >= minRequiredMargin ? 'text-tertiary' : realNetMargin > 0 ? 'text-amber-500' : 'text-error'}`}>
+                      {formatPercent(realNetMargin)}
+                      <span className="text-[11px] font-normal text-on-surface-variant ml-1">
+                        (Meta: ≥{minRequiredMargin}%)
+                      </span>
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center text-xs">
+                    <span className="text-on-surface-variant">Ganancia Neta por Prenda:</span>
+                    <span className={`font-mono font-bold ${unitNetProfit >= 0 ? 'text-tertiary' : 'text-error'}`}>
+                      {formatCurrency(unitNetProfit)} /u
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 3. Estructura de Costos Directos */}
+              <div className="space-y-2 border-b border-outline-variant/30 pb-4">
+                <div className="flex justify-between items-center">
+                  <span className="text-xs font-mono uppercase font-bold text-on-surface">
+                    Costos Directos de Fabricación
+                  </span>
+                  <span className="font-mono text-xs text-on-surface font-bold">
+                    {formatCurrency(totalDirectCost)}
+                  </span>
+                </div>
+                
+                {/* Barra Visual de Composición */}
+                <div className="h-2 w-full bg-surface-container-high rounded-full overflow-hidden flex" title="Distribución de costos directos">
+                  <div style={{ width: `${pctMaterials}%` }} className="bg-sky-500" />
+                  <div style={{ width: `${pctProcesses}%` }} className="bg-amber-500" />
+                  <div style={{ width: `${pctEmbellishments}%` }} className="bg-purple-500" />
+                </div>
+
+                <div className="space-y-1.5 pt-1 text-xs font-mono">
+                  <div className="flex justify-between items-center text-on-surface-variant">
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-sky-500"></span>
+                      Materiales ({pctMaterials.toFixed(0)}%):
+                    </span>
+                    <span className="text-on-surface">
+                      {formatCurrency(totalMaterialsCost)} <span className="text-[10px] text-on-surface-variant">({formatCurrency(unitMaterialsCost)}/u)</span>
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center text-on-surface-variant">
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                      Mano de Obra ({pctProcesses.toFixed(0)}%):
+                    </span>
+                    <span className="text-on-surface">
+                      {formatCurrency(totalProcessesCost)} <span className="text-[10px] text-on-surface-variant">({formatCurrency(unitProcessesCost)}/u)</span>
+                    </span>
+                  </div>
+                  {totalEmbellishmentsCost > 0 && (
+                    <div className="flex justify-between items-center text-on-surface-variant">
+                      <span className="flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-purple-500"></span>
+                        Personalización ({pctEmbellishments.toFixed(0)}%):
+                      </span>
+                      <span className="text-on-surface">
+                        {formatCurrency(totalEmbellishmentsCost)} <span className="text-[10px] text-on-surface-variant">({formatCurrency(unitEmbellishmentsCost)}/u)</span>
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between items-center pt-1 text-on-surface font-semibold border-t border-outline-variant/20">
+                    <span>Costo Directo Unitario:</span>
+                    <span>{formatCurrency(unitDirectCost)} /u</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 4. Absorción de Gastos Fijos y Costo Integral */}
+              <div className="space-y-2 border-b border-outline-variant/30 pb-4 text-xs font-mono">
+                <div className="flex justify-between items-center">
+                  <span className="font-mono uppercase font-bold text-on-surface text-[11px]">
+                    Impacto Gastos Fijos ({contractDuration || '1 mes'})
+                  </span>
+                  <span className="font-bold text-on-surface">
+                    {formatCurrency(proratedFixedExpenses)}
+                  </span>
+                </div>
+                <div className="flex justify-between text-on-surface-variant">
+                  <span>Cuota Fija por Prenda:</span>
+                  <span className="text-on-surface">{formatCurrency(unitFixedExpense)} /u</span>
+                </div>
+                <div className="flex justify-between text-on-surface-variant">
+                  <span>Costo Integral por Prenda:</span>
+                  <span className="text-on-surface font-semibold">{formatCurrency(unitIntegralCost)} /u</span>
+                </div>
+                <div className="flex justify-between pt-1 font-bold text-on-surface border-t border-outline-variant/20">
+                  <span>Costo Integral del Contrato:</span>
+                  <span>{formatCurrency(totalIntegralCost)}</span>
+                </div>
+              </div>
+
+              {/* 5. Herramientas para Toma de Decisiones y Negociación */}
+              <div className="space-y-3 pt-1">
+                <h4 className="text-xs font-mono uppercase font-bold text-primary flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-[16px]">balance</span>
+                  Decisiones de Negociación
+                </h4>
+
+                <div className="grid grid-cols-2 gap-2 text-xs font-mono">
+                  {/* Punto de Equilibrio */}
+                  <div className="bg-surface-container-high/40 p-2.5 rounded-lg border border-outline-variant/30">
+                    <p className="text-[10px] text-on-surface-variant uppercase">Pto. Equilibrio</p>
+                    <p className="font-bold text-on-surface mt-0.5">{formatCurrency(breakEvenUnitPrice)} /u</p>
+                    <p className="text-[10px] text-on-surface-variant mt-0.5">Precio sin utilidad</p>
+                  </div>
+
+                  {/* ROI */}
+                  <div className="bg-surface-container-high/40 p-2.5 rounded-lg border border-outline-variant/30">
+                    <p className="text-[10px] text-on-surface-variant uppercase">Retorno ROI</p>
+                    <p className={`font-bold mt-0.5 ${contractRoi >= 20 ? 'text-tertiary' : contractRoi > 0 ? 'text-amber-500' : 'text-error'}`}>
+                      {contractRoi.toFixed(1)}%
+                    </p>
+                    <p className="text-[10px] text-on-surface-variant mt-0.5">Rdto. inversión</p>
+                  </div>
+                </div>
+
+                {/* Descuento Máximo Viable */}
+                <div className="p-2.5 rounded-lg bg-surface-container-high/40 border border-outline-variant/30 text-xs">
+                  <div className="flex justify-between items-center">
+                    <span className="text-on-surface-variant font-mono">Rebaja Máx. Viable:</span>
+                    <span className="font-mono font-bold text-on-surface">
+                      {formatCurrency(maxDiscountAllowed)} ({maxDiscountPct.toFixed(1)}%)
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center text-[11px] text-on-surface-variant mt-1">
+                    <span>Precio piso (margen {minRequiredMargin}%):</span>
+                    <span className="font-mono font-semibold text-on-surface">{formatCurrency(minSafeUnitPrice)} /u</span>
+                  </div>
+                </div>
+
+                {/* Flujo de Caja / Anticipo Sugerido */}
+                <div className={`p-2.5 rounded-lg border text-xs ${advanceCoversMaterials ? 'bg-surface-container-high/30 border-outline-variant/30' : 'bg-amber-500/10 border-amber-500/30'}`}>
+                  <div className="flex justify-between items-center">
+                    <span className="text-on-surface-variant font-mono">Anticipo 50%:</span>
+                    <span className="font-mono font-bold text-on-surface">{formatCurrency(standardAdvance)}</span>
+                  </div>
+                  <div className="flex justify-between items-center text-[11px] text-on-surface-variant mt-1">
+                    <span>Costo Compra Materiales:</span>
+                    <span className="font-mono text-on-surface">{formatCurrency(totalMaterialsCost)}</span>
+                  </div>
+                  <div className="mt-1.5 pt-1.5 border-t border-outline-variant/20 flex items-center gap-1.5">
+                    <span className={`material-symbols-outlined text-[15px] ${advanceCoversMaterials ? 'text-tertiary' : 'text-amber-500'}`}>
+                      {advanceCoversMaterials ? 'check_circle' : 'info'}
+                    </span>
+                    <span className="text-[11px] leading-tight text-on-surface-variant">
+                      {advanceCoversMaterials 
+                        ? 'El anticipo del 50% fondea el 100% de la compra de materiales.'
+                        : `Sugerido anticipo del ${suggestedAdvancePct}% para fondear materiales sin descapitalizarse.`}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </Card>
+        </div>
+
+        {/* Right Columns (2 cols): Details and Cost Breakdowns */}
         <div className="lg:col-span-2 space-y-6">
           
           {/* Main Info Card */}
@@ -769,17 +1101,20 @@ export default function QuoteDetailPage() {
 
           {/* Product Info & Materials */}
           <Card className="p-0">
-            <div className="px-5 py-4 border-b border-outline-variant flex items-center justify-between">
-              <h2 className="text-body-lg font-bold flex items-center gap-2">
+            <div className="px-5 py-4 border-b border-outline-variant flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-primary text-[20px]">inventory_2</span>
-                Desglose de Materiales
-              </h2>
-              <span className="text-sm font-mono bg-surface-container-high px-3 py-1 rounded text-on-surface">
-                {item.product_name} ({item.quantity} unidades)
-              </span>
+                <h2 className="text-body-lg font-bold">Desglose de Materiales</h2>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-mono bg-primary/10 text-primary border border-primary/20 px-2.5 py-1 rounded-full font-bold">
+                  Subtotal: {formatCurrency(totalMaterialsCost)} ({formatCurrency(unitMaterialsCost)}/u)
+                </span>
+                <span className="text-xs font-mono bg-surface-container-high px-2.5 py-1 rounded text-on-surface">
+                  {item.product_name} ({qty} unidades)
+                </span>
+              </div>
             </div>
-
-
 
             <div className="overflow-x-auto">
               <table className="w-full zebra-table text-sm">
@@ -812,17 +1147,33 @@ export default function QuoteDetailPage() {
                     </tr>
                   )}
                 </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-outline-variant/60 bg-surface-container-low font-mono font-bold text-sm">
+                    <td colSpan="4" className="px-4 py-3 text-right text-on-surface">
+                      Total Costo de Materiales ({qty} unidades):
+                    </td>
+                    <td className="px-4 py-3 text-right text-primary text-base">
+                      {formatCurrency(totalMaterialsCost)}
+                      <span className="block text-[11px] font-normal text-on-surface-variant">
+                        {formatCurrency(unitMaterialsCost)} / prenda
+                      </span>
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
           </Card>
 
           {/* Processes Info */}
           <Card className="p-0">
-            <div className="px-5 py-4 border-b border-outline-variant">
-              <h2 className="text-body-lg font-bold flex items-center gap-2">
+            <div className="px-5 py-4 border-b border-outline-variant flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-primary text-[20px]">precision_manufacturing</span>
-                Desglose de Procesos Productivos
-              </h2>
+                <h2 className="text-body-lg font-bold">Desglose de Procesos Productivos</h2>
+              </div>
+              <span className="text-xs font-mono bg-primary/10 text-primary border border-primary/20 px-2.5 py-1 rounded-full font-bold">
+                Subtotal: {formatCurrency(totalProcessesCost)} ({formatCurrency(unitProcessesCost)}/u)
+              </span>
             </div>
 
             <div className="overflow-x-auto">
@@ -862,17 +1213,38 @@ export default function QuoteDetailPage() {
                     </tr>
                   )}
                 </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-outline-variant/60 bg-surface-container-low font-mono font-bold text-sm">
+                    <td colSpan="4" className="px-4 py-3 text-right text-on-surface">
+                      Total Mano de Obra y Procesos ({qty} unidades):
+                      {totalLaborMinutes > 0 && (
+                        <span className="block text-[11px] font-normal text-on-surface-variant">
+                          Tiempo total estimado: {(totalLaborMinutes / 60).toFixed(1)} hrs ({totalLaborMinutes} min)
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-right text-primary text-base">
+                      {formatCurrency(totalProcessesCost)}
+                      <span className="block text-[11px] font-normal text-on-surface-variant">
+                        {formatCurrency(unitProcessesCost)} / prenda
+                      </span>
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
           </Card>
 
           {/* Personalización y Embellecimiento Info */}
           <Card className="p-0 border border-tertiary/20">
-            <div className="px-5 py-4 border-b border-outline-variant">
-              <h2 className="text-body-lg font-bold flex items-center gap-2">
+            <div className="px-5 py-4 border-b border-outline-variant flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-tertiary text-[20px]">palette</span>
-                Personalización y Embellecimiento
-              </h2>
+                <h2 className="text-body-lg font-bold">Personalización y Embellecimiento</h2>
+              </div>
+              <span className="text-xs font-mono bg-tertiary/10 text-tertiary border border-tertiary/20 px-2.5 py-1 rounded-full font-bold">
+                Subtotal: {formatCurrency(totalEmbellishmentsCost)} ({formatCurrency(unitEmbellishmentsCost)}/u)
+              </span>
             </div>
 
             <div className="overflow-x-auto">
@@ -910,68 +1282,20 @@ export default function QuoteDetailPage() {
                     </tr>
                   )}
                 </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-outline-variant/60 bg-surface-container-low font-mono font-bold text-sm">
+                    <td colSpan="4" className="px-4 py-3 text-right text-on-surface">
+                      Total Personalización ({qty} unidades):
+                    </td>
+                    <td className="px-4 py-3 text-right text-tertiary text-base">
+                      {formatCurrency(totalEmbellishmentsCost)}
+                      <span className="block text-[11px] font-normal text-on-surface-variant">
+                        {formatCurrency(unitEmbellishmentsCost)} / prenda
+                      </span>
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
-            </div>
-          </Card>
-        </div>
-
-        {/* Right 1 Column: Cost Breakdown Panel */}
-        <div className="lg:col-span-1">
-          <Card className="p-0 sticky top-24">
-            <div className="px-5 py-4 border-b border-outline-variant bg-surface-container-low rounded-t-xl">
-              <h3 className="text-body-lg font-bold text-on-surface flex items-center gap-2">
-                <span className="material-symbols-outlined text-primary text-[20px]">request_quote</span>
-                Resumen de Costos y Utilidad
-              </h3>
-            </div>
-            
-            <div className="p-5 space-y-4">
-              <div className="space-y-2 border-b border-outline-variant/30 pb-3 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-on-surface-variant">Costo Unitario:</span>
-                  <span className="font-mono text-on-surface">{formatCurrency(item.unit_cost)}/u</span>
-                </div>
-                <div className="flex justify-between font-bold border-t border-outline-variant/20 pt-2">
-                  <span className="text-on-surface">Costo Total:</span>
-                  <span className="font-mono text-on-surface">{formatCurrency(quote.total_cost)}</span>
-                </div>
-              </div>
-
-              {/* Utility metrics */}
-              <div className="space-y-2 border-b border-outline-variant/30 pb-3 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-on-surface-variant">Margen Deseado:</span>
-                  <span className="font-mono text-on-surface">{formatPercent(item.margin_pct)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-on-surface-variant">Margen Real:</span>
-                  <span className={`font-mono font-bold ${isMarginWarning ? 'text-primary' : 'text-tertiary'}`}>
-                    {formatPercent(quote.real_margin)}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-on-surface-variant font-medium">Utilidad Real:</span>
-                  <span className="font-mono font-bold text-tertiary">
-                    {formatCurrency(quote.total_profit)}
-                  </span>
-                </div>
-              </div>
-
-              {/* Final Pricing */}
-              <div className="space-y-2 pt-2">
-                <div className="flex justify-between text-sm">
-                  <span className="text-on-surface-variant">Precio Unitario Promedio:</span>
-                  <span className="font-mono text-on-surface">{formatCurrency(quote.total_price / item.quantity)}/u</span>
-                </div>
-                <div className="bg-surface-container-high p-4 rounded-xl border border-outline-variant/50">
-                  <p className="text-[10px] font-mono text-on-surface-variant uppercase tracking-wider mb-1">Precio Final Negociado</p>
-                  <p className="text-headline-md font-bold text-tertiary font-mono">
-                    {formatCurrency(quote.total_price)}
-                  </p>
-                </div>
-
-
-              </div>
             </div>
           </Card>
         </div>
